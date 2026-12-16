@@ -11,3 +11,4 @@ data/config.json
 data/tokenizer_config.json
 data/generation_config.json
 data/chat_template.jinja
+data/current-url.txt
