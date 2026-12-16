@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Merge LoRA into Gemma-4-12B-it and export GGUF quantizations.
+
+Produces Ezidi-Gemma-4-12B-it-GGUF/ with Q2_K, Q3_K_M, Q4_K_M, Q5_K_M
+(whichever llama.cpp supports), compatible with llama.cpp / PocketPal AI.
+
+Needs: GPU or large RAM for merge, plus a llama.cpp checkout
+(set LLAMA_CPP_DIR or pass --llama-cpp; cloned automatically if git exists).
+
+Usage:
+  python scripts/export_gguf.py --adapter data/checkpoints/ezidi-lora-adapter
+"""
+import argparse, os, shutil, subprocess, sys
+from pathlib import Path
+
+QUANTS = ["Q2_K", "Q3_K_M", "Q4_K_M", "Q5_K_M"]
+NAME = "Ezidi-Gemma-4-12B-it"
+
+def run(cmd, **kw):
+    print("+", " ".join(map(str, cmd)))
+    subprocess.run(cmd, check=True, **kw)
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--adapter", required=True)
+    ap.add_argument("--base-model", default="unsloth/gemma-4-12B-it")
+    ap.add_argument("--out", default=f"{NAME}-GGUF")
+    ap.add_argument("--llama-cpp", default=os.environ.get("LLAMA_CPP_DIR", "llama.cpp"))
+    ap.add_argument("--quants", default=",".join(QUANTS))
+    args = ap.parse_args()
+    out = Path(args.out); out.mkdir(parents=True, exist_ok=True)
+    merged = out / "merged-hf"
+
+    # 1) Merge LoRA into the original weights (16-bit) via Unsloth.
+    if not (merged / "config.json").exists():
+        from unsloth import FastModel
+        model, tokenizer = FastModel.from_pretrained(
+            model_name=args.adapter, max_seq_length=1024, load_in_4bit=False)
+        model.save_pretrained_merged(str(merged), tokenizer, save_method="merged_16bit")
+        print("تم الدمج في:", merged)
+
+    # 2) llama.cpp: convert HF -> GGUF (bf16), then quantize.
+    lc = Path(args.llama_cpp)
+    if not (lc / "convert_hf_to_gguf.py").exists():
+        run(["git", "clone", "--depth", "1",
+             "https://github.com/ggml-org/llama.cpp", str(lc)])
+    quantize = lc / "build" / "bin" / "llama-quantize"
+    if not quantize.exists():
+        run(["cmake", "-B", str(lc / "build"), "-S", str(lc),
+             "-DCMAKE_BUILD_TYPE=Release"])
+        run(["cmake", "--build", str(lc / "build"), "--target",
+             "llama-quantize", "-j", str(os.cpu_count() or 2)])
+
+    bf16 = out / f"{NAME}-BF16.gguf"
+    if not bf16.exists():
+        run([sys.executable, str(lc / "convert_hf_to_gguf.py"), str(merged),
+             "--outfile", str(bf16), "--outtype", "bf16"])
+
+    for q in args.quants.split(","):
+        q = q.strip()
+        dest = out / f"{NAME}-{q}.gguf"
+        if dest.exists():
+            print("موجود مسبقاً:", dest); continue
+        try:
+            run([str(quantize), str(bf16), str(dest), q])
+            print("تم:", dest, f"({dest.stat().st_size/1e9:.2f} GB)")
+        except subprocess.CalledProcessError:
+            print(f"تحذير: التكميم {q} غير مدعوم في نسخة llama.cpp هذه — تم تخطيه")
+
+    print("\nللاختبار مع llama.cpp:")
+    print(f"  llama-cli -m {out}/{NAME}-Q4_K_M.gguf -p 'Silav' -n 128")
+    print("للهاتف: انسخ ملف Q4_K_M (أو Q3_K_M للأجهزة الأضعف) إلى PocketPal AI واستورده كنموذج محلي.")
+
+if __name__ == "__main__":
+    main()

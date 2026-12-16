@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ezidi AI Trainer — مدرب الذكاء الاصطناعي الإيزيدي</title>
+<style>
+:root{--bg:#0d1117;--card:#161b22;--line:#30363d;--txt:#e6edf3;--mut:#8b949e;--acc:#d4a017;--acc2:#1f6feb;--bad:#f85149;--ok:#3fb950}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,"Segoe UI",Tahoma,sans-serif;background:var(--bg);color:var(--txt);font-size:16px}
+header{padding:16px;text-align:center;border-bottom:1px solid var(--line)}
+header h1{margin:0;font-size:22px}header p{margin:6px 0 0;color:var(--mut);font-size:14px}
+nav{display:flex;gap:6px;padding:10px;overflow-x:auto;position:sticky;top:0;background:var(--bg);z-index:5}
+nav button{flex:1;white-space:nowrap}
+button{background:var(--card);color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-size:15px;cursor:pointer}
+button.active{background:var(--acc);color:#111;border-color:var(--acc);font-weight:700}
+button.primary{background:var(--acc2);border-color:var(--acc2);color:#fff;font-weight:700}
+button.danger{background:transparent;border-color:var(--bad);color:var(--bad)}
+main{padding:12px;max-width:900px;margin:auto}
+section{display:none}section.active{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+label{display:block;margin:10px 0 4px;color:var(--mut);font-size:14px}
+input,textarea,select{width:100%;background:#0d1117;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:11px;font-size:16px;font-family:inherit}
+textarea{min-height:80px;resize:vertical}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.row button{flex:1}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.item{border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px;background:#0d1117}
+.item .q{font-weight:700}.item .a{color:#c9d1d9;margin-top:6px;white-space:pre-wrap}
+.tag{display:inline-block;background:#21262d;border:1px solid var(--line);border-radius:20px;padding:2px 10px;font-size:12px;color:var(--mut);margin-inline-end:6px}
+.bar{height:14px;background:#21262d;border-radius:8px;overflow:hidden;margin:8px 0}
+.bar>div{height:100%;background:var(--acc);width:0%;transition:width .5s}
+.mut{color:var(--mut);font-size:14px}.ok{color:var(--ok)}.bad{color:var(--bad)}
+#chatlog{min-height:220px;max-height:50vh;overflow-y:auto}
+.msg{padding:10px 12px;border-radius:12px;margin:8px 0;white-space:pre-wrap;word-break:break-word}
+.msg.user{background:#1f6feb33;margin-inline-start:40px}
+.msg.bot{background:#21262d;margin-inline-end:40px}
+canvas{width:100%;height:140px;background:#0d1117;border:1px solid var(--line);border-radius:10px}
+</style>
+</head>
+<body>
+<header>
+<h1>🦚 Ezidi AI Trainer</h1>
+<p>تدريب Gemma-4-12B-it على اللغة الإيزيدية — اللهجة الشنكالية</p>
+<p id="health" class="mut">جارٍ الفحص…</p>
+</header>
+<nav>
+<button data-tab="data" class="active">البيانات</button>
+<button data-tab="import">استيراد</button>
+<button data-tab="train">التدريب</button>
+<button data-tab="chat">اختبار النموذج</button>
+</nav>
+<main>
+
+<section id="tab-data" class="active">
+<div class="card">
+<h3 style="margin-top:0">إضافة مثال تدريب</h3>
+<label>السؤال / التعليمات</label>
+<textarea id="f-instruction" placeholder="مثال: Silav û rêz — bi Êzidî bersiv bide"></textarea>
+<label>سياق إضافي (اختياري)</label>
+<textarea id="f-input" style="min-height:50px"></textarea>
+<label>الإجابة / الترجمة</label>
+<textarea id="f-output" placeholder="الإجابة باللغة الإيزيدية…"></textarea>
+<div class="row2">
+<div><label>نظام الكتابة</label>
+<select id="f-script"><option value="">—</option><option value="yezidi">الأبجدية الإيزيدية الأصلية</option><option value="latin">اللاتينية</option><option value="arabic">العربية</option></select></div>
+<div><label>اللغة</label>
+<select id="f-lang"><option value="ezidi">الإيزيدية</option><option value="ar">العربية</option><option value="en">الإنجليزية</option></select></div>
+</div>
+<div class="row"><button class="primary" onclick="addRow()">حفظ المثال</button></div>
+<p id="data-msg" class="mut"></p>
+</div>
+<div class="card">
+<div class="row" style="margin-top:0">
+<button onclick="loadData()">تحديث القائمة</button>
+<button onclick="cleanData()">تنظيف وإزالة التكرار</button>
+<button onclick="location.href='/api/export'">تصدير JSONL</button>
+</div>
+<p class="mut">عدد الأمثلة: <b id="count">0</b></p>
+<div id="list"></div>
+</div>
+</section>
+
+<section id="tab-import">
+<div class="card">
+<h3 style="margin-top:0">استيراد ملف بيانات</h3>
+<p class="mut">الصيغ المدعومة: CSV وJSON وJSONL وTXT. في CSV/JSON تُقبل أعمدة instruction/question/prompt وoutput/answer/response، أو conversations/messages.</p>
+<label>اختر الملف</label>
+<input type="file" id="file" accept=".csv,.json,.jsonl,.txt">
+<label>أو الصق المحتوى مباشرة</label>
+<textarea id="paste" style="min-height:140px" placeholder='{"instruction":"...","output":"..."}'></textarea>
+<label>الصيغة</label>
+<select id="fmt"><option value="jsonl">JSONL</option><option value="json">JSON</option><option value="csv">CSV</option><option value="txt">TXT</option></select>
+<div class="row"><button class="primary" onclick="doImport()">استيراد مع إزالة التكرار</button></div>
+<p id="import-msg" class="mut"></p>
+</div>
+</section>
+
+<section id="tab-train">
+<div class="card">
+<h3 style="margin-top:0">إعدادات التدريب (QLoRA 4-bit + Unsloth)</h3>
+<div class="row2">
+<div><label>النموذج الأساسي</label><input id="s-base_model"></div>
+<div><label>طول التسلسل</label><input id="s-max_seq_length" type="number"></div>
+<div><label>LoRA r</label><input id="s-lora_r" type="number"></div>
+<div><label>LoRA alpha</label><input id="s-lora_alpha" type="number"></div>
+<div><label>معدل التعلم</label><input id="s-learning_rate" type="number" step="0.00001"></div>
+<div><label>عدد الدورات Epochs</label><input id="s-epochs" type="number"></div>
+<div><label>Batch size</label><input id="s-batch_size" type="number"></div>
+<div><label>Gradient accumulation</label><input id="s-grad_accum" type="number"></div>
+<div><label>حفظ نقطة استعادة كل (خطوات)</label><input id="s-save_steps" type="number"></div>
+</div>
+<div class="row"><button class="primary" onclick="saveSettings()">حفظ الإعدادات</button></div>
+<p id="settings-msg" class="mut"></p>
+</div>
+<div class="card">
+<h3 style="margin-top:0">التحكم بالتدريب</h3>
+<div class="row" style="margin-top:0">
+<button class="primary" onclick="trainCtl('start')">▶ بدء التدريب</button>
+<button onclick="trainCtl('resume')">↻ استئناف</button>
+<button class="danger" onclick="trainCtl('stop')">■ إيقاف</button>
+</div>
+<p id="train-msg" class="mut"></p>
+<p class="mut">التقدم: <b id="pct">0%</b> — الخطوة <span id="step">0</span>/<span id="total">0</span> — الخسارة Loss: <b id="loss">—</b></p>
+<div class="bar"><div id="barfill"></div></div>
+<canvas id="losschart" width="800" height="280"></canvas>
+<p class="mut">إذا لم تكن GPU متاحة على هذا الخادم، شغّل دفتر Colab/Kaggle المرفق بالمشروع من هاتفك؛ البيانات والإعدادات تُصدَّر من هنا بصيغة JSONL.</p>
+</div>
+<div class="card">
+<h3 style="margin-top:0">نقاط الاستعادة Checkpoints</h3>
+<div id="ckpts" class="mut">لا توجد نقاط استعادة بعد.</div>
+</div>
+</section>
+
+<section id="tab-chat">
+<div class="card">
+<h3 style="margin-top:0">محادثة اختبار — قبل التدريب وبعده</h3>
+<div id="chatlog"></div>
+<label>رسالتك</label>
+<textarea id="chat-in" style="min-height:60px" placeholder="اكتب باللغة الإيزيدية أو العربية…"></textarea>
+<div class="row">
+<button class="primary" onclick="sendChat()">إرسال</button>
+<button onclick="document.getElementById('chatlog').innerHTML='';history=[]">مسح المحادثة</button>
+</div>
+<p id="chat-msg" class="mut"></p>
+</div>
+</section>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+let history=[];
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('nav button').forEach(x=>x.classList.remove('active'));
+  document.querySelectorAll('section').forEach(x=>x.classList.remove('active'));
+  b.classList.add('active');$('tab-'+b.dataset.tab).classList.add('active');
+});
+async function api(path,body){
+  const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
+  return d;
+}
+const esc=s=>(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function health(){
+  try{const h=await api('/api/health');
+    $('health').innerHTML=`الخادم يعمل • أمثلة: ${h.rows} • GPU: ${h.gpu?'<span class="ok">متاحة</span>':'<span class="bad">غير متاحة هنا (استخدم Colab/Kaggle)</span>'} • خادم المحادثة: ${h.chat_configured?'<span class="ok">مربوط</span>':'غير مربوط بعد'}`;
+  }catch(e){$('health').textContent='الخادم غير متاح: '+e.message}
+}
+async function loadData(){
+  const d=await api('/api/data');$('count').textContent=d.rows.length;
+  $('list').innerHTML=d.rows.slice().reverse().map(r=>`
+   <div class="item">
+     ${r.script?`<span class="tag">${esc(r.script)}</span>`:''}${r.lang?`<span class="tag">${esc(r.lang)}</span>`:''}
+     <div class="q">${esc(r.instruction)||'(بدون سؤال)'}</div>
+     ${r.input?`<div class="mut">${esc(r.input)}</div>`:''}
+     <div class="a">${esc(r.output)}</div>
+     <div class="row">
+       <button onclick="editRow('${r.id}')">تعديل</button>
+       <button class="danger" onclick="delRow('${r.id}')">حذف</button>
+     </div>
+   </div>`).join('')||'<p class="mut">لا توجد بيانات بعد.</p>';
+  window._rows=d.rows;
+}
+async function addRow(){
+  try{await api('/api/data',{instruction:$('f-instruction').value,input:$('f-input').value,output:$('f-output').value,script:$('f-script').value,lang:$('f-lang').value});
+    $('f-instruction').value=$('f-input').value=$('f-output').value='';
+    $('data-msg').textContent='تم الحفظ ✓';loadData();health();
+  }catch(e){$('data-msg').textContent='خطأ: '+e.message}
+}
+function editRow(id){
+  const r=(window._rows||[]).find(x=>x.id===id);if(!r)return;
+  $('f-instruction').value=r.instruction;$('f-input').value=r.input;$('f-output').value=r.output;
+  $('f-script').value=r.script||'';$('f-lang').value=r.lang||'ezidi';
+  window.scrollTo({top:0,behavior:'smooth'});
+  $('data-msg').innerHTML=`عدّل ثم اضغط: <button onclick="saveEdit('${id}')">حفظ التعديل</button>`;
+}
+async function saveEdit(id){
+  await api('/api/data/update',{id,instruction:$('f-instruction').value,input:$('f-input').value,output:$('f-output').value,script:$('f-script').value,lang:$('f-lang').value});
+  $('data-msg').textContent='تم حفظ التعديل ✓';loadData();
+}
+async function delRow(id){if(!confirm('حذف هذا المثال؟'))return;await api('/api/data/delete',{id});loadData();health();}
+async function cleanData(){
+  const d=await api('/api/clean',{});
+  $('data-msg').textContent=`تم التنظيف: أُزيل ${d.removed} مكرر/فارغ، المتبقي ${d.total}`;loadData();health();
+}
+async function doImport(){
+  let content=$('paste').value,fmt=$('fmt').value;
+  const f=$('file').files[0];
+  if(f){content=await f.text();const ext=f.name.split('.').pop().toLowerCase();if(['csv','json','jsonl','txt'].includes(ext))fmt=ext;}
+  if(!content.trim()){$('import-msg').textContent='اختر ملفاً أو الصق محتوى أولاً.';return;}
+  try{const d=await api('/api/import',{format:fmt,content,dedupe:true});
+    $('import-msg').textContent=`تم استيراد ${d.imported} مثال، أُزيل ${d.removed_duplicates} مكرر، المجموع ${d.total} ✓`;
+    loadData();health();
+  }catch(e){$('import-msg').textContent='خطأ: '+e.message}
+}
+const SKEYS=['base_model','max_seq_length','lora_r','lora_alpha','learning_rate','epochs','batch_size','grad_accum','save_steps'];
+async function loadSettings(){const s=await api('/api/settings');SKEYS.forEach(k=>$('s-'+k).value=s[k]);}
+async function saveSettings(){
+  const body={};SKEYS.forEach(k=>{const v=$('s-'+k).value;body[k]=k==='base_model'?v:Number(v);});
+  await api('/api/settings',body);$('settings-msg').textContent='تم حفظ الإعدادات ✓';
+}
+async function trainCtl(action){
+  try{const d=await api('/api/train/'+action,{});
+    $('train-msg').textContent=action==='stop'?'تم إرسال أمر الإيقاف.':'بدأ التدريب (PID '+d.pid+')';
+  }catch(e){$('train-msg').textContent=e.message}
+  pollProgress();
+}
+function drawLoss(hist){
+  const c=$('losschart'),x=c.getContext('2d');x.clearRect(0,0,c.width,c.height);
+  if(!hist||hist.length<2)return;
+  const max=Math.max(...hist.map(h=>h.loss))*1.1;
+  x.strokeStyle='#d4a017';x.lineWidth=3;x.beginPath();
+  hist.forEach((h,i)=>{const px=i/(hist.length-1)*(c.width-20)+10,py=c.height-10-(h.loss/max)*(c.height-30);
+    i?x.lineTo(px,py):x.moveTo(px,py);});
+  x.stroke();
+}
+async function pollProgress(){
+  try{const p=await api('/api/progress');
+    const pct=p.total_steps?Math.round(100*(p.step||0)/p.total_steps):0;
+    $('pct').textContent=pct+'%';$('barfill').style.width=pct+'%';
+    $('step').textContent=p.step||0;$('total').textContent=p.total_steps||0;
+    $('loss').textContent=p.loss!=null?Number(p.loss).toFixed(4):'—';
+    drawLoss(p.history);
+    const ck=await api('/api/checkpoints');
+    $('ckpts').innerHTML=ck.checkpoints.length?ck.checkpoints.map(c=>
+      `<div class="item">${esc(c.name)} — ${c.size_mb} MB</div>`).join(''):'لا توجد نقاط استعادة بعد.';
+  }catch(e){}
+}
+async function sendChat(){
+  const text=$('chat-in').value.trim();if(!text)return;
+  history.push({role:'user',content:text});
+  $('chatlog').innerHTML+=`<div class="msg user">${esc(text)}</div>`;
+  $('chat-in').value='';$('chat-msg').textContent='جارٍ التفكير…';
+  try{const d=await api('/api/chat',{messages:history});
+    const reply=d.choices?.[0]?.message?.content||JSON.stringify(d);
+    history.push({role:'assistant',content:reply});
+    $('chatlog').innerHTML+=`<div class="msg bot">${esc(reply)}</div>`;
+    $('chat-msg').textContent='';
+  }catch(e){$('chat-msg').textContent=e.message}
+  $('chatlog').scrollTop=$('chatlog').scrollHeight;
+}
+health();loadData();loadSettings();pollProgress();
+setInterval(pollProgress,5000);
+</script>
+</body>
+</html>

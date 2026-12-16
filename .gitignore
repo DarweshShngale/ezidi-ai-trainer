@@ -1,0 +1,13 @@
+data/checkpoints/
+data/train.log
+data/progress.json
+llama.cpp/
+Ezidi-Gemma-4-12B-it-GGUF/
+*.gguf
+__pycache__/
+.env
+data/tokenizer.json
+data/config.json
+data/tokenizer_config.json
+data/generation_config.json
+data/chat_template.jinja
