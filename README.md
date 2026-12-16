@@ -12,6 +12,12 @@
   - الحل المعتمد: بيانات متوازية — نفس الجملة بالأنظمة الثلاثة — ليتعلم النموذج الربط بينها. إضافة رموز جديدة وتدريب التضمينات غير عملية على GPU مجانية (مصفوفة التضمين 262K×3840).
 - موارد مجانية: Colab T4 (16GB) أو Kaggle (P100/T4). تدريب 12B بـ QLoRA على 16GB **على الحد**؛ الإعدادات الافتراضية (seq 1024، batch 1، gradient checkpointing) مصممة لذلك، وعند نفاد الذاكرة قلّل طول التسلسل إلى 512 أو استخدم `unsloth/gemma-4-E4B-it` بديلاً أصغر.
 
+## الروابط
+
+- المستودع: https://github.com/DarweshShngale/ezidi-ai-trainer
+- الواجهة (GitHub Pages): https://darweshshngale.github.io/ezidi-ai-trainer/
+- دفتر Colab: افتح `notebooks/Ezidi_AI_Trainer_Colab.ipynb` من المستودع في Google Colab
+
 ## المكونات
 
 | الملف | الوظيفة |
