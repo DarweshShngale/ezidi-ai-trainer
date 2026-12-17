@@ -39,19 +39,48 @@ def main():
         # Do NOT import unsloth here: its PEFT patching breaks on Gemma-4's
         # embed_vision module (KeyError embed_vision.embedding_projection).
         # Plain transformers + peft merges cleanly.
-        import torch
-        from transformers import AutoTokenizer
+        import json, torch
+        from transformers import AutoTokenizer, BitsAndBytesConfig
+        # Sanitize a local copy of the adapter: Unsloth's target_modules
+        # regex also matches embed_vision.embedding_projection, which PEFT
+        # then fails to find (KeyError). Restrict to language projections
+        # and drop any vision/audio keys from the adapter weights.
+        import shutil as _sh
+        clean = out / "adapter-clean"
+        if clean.exists():
+            _sh.rmtree(clean)
+        _sh.copytree(args.adapter, clean)
+        cfg = json.loads((clean / "adapter_config.json").read_text())
+        cfg["target_modules"] = ["q_proj", "k_proj", "v_proj", "o_proj",
+                                 "gate_proj", "up_proj", "down_proj"]
+        cfg.pop("auto_mapping", None)
+        (clean / "adapter_config.json").write_text(json.dumps(cfg, indent=2))
+        from safetensors.torch import load_file, save_file
+        weights = load_file(str(clean / "adapter_model.safetensors"))
+        bad = [k for k in weights if any(
+            s in k for s in ("embed_vision", "embed_audio",
+                             "vision_tower", "audio_tower"))]
+        for k in bad:
+            del weights[k]
+        if bad:
+            print(f"حُذفت {len(bad)} مفاتيح رؤية/صوت من الـ adapter")
+            save_file(weights, str(clean / "adapter_model.safetensors"),
+                      metadata={"format": "pt"})
         model = None
         last_err = None
-        for cls_name in ("AutoModelForImageTextToText",
+        bnb = BitsAndBytesConfig(load_in_4bit=True,
+                                 bnb_4bit_quant_type="nf4",
+                                 bnb_4bit_compute_dtype=torch.bfloat16)
+        for cls_name in ("Gemma4UnifiedForConditionalGeneration",
+                         "AutoModelForImageTextToText",
                          "AutoModelForVision2Seq",
                          "AutoModelForCausalLM"):
             try:
                 import transformers
                 cls = getattr(transformers, cls_name)
                 model = cls.from_pretrained(
-                    args.base_model, torch_dtype=torch.bfloat16,
-                    device_map="auto")
+                    args.base_model, quantization_config=bnb,
+                    torch_dtype=torch.bfloat16, device_map="auto")
                 print("حُمّل الأساس عبر:", cls_name)
                 break
             except Exception as e:  # noqa: BLE001
@@ -60,7 +89,7 @@ def main():
         if model is None:
             raise RuntimeError(f"تعذّر تحميل النموذج الأساسي: {last_err}")
         from peft import PeftModel
-        model = PeftModel.from_pretrained(model, args.adapter)
+        model = PeftModel.from_pretrained(model, str(clean))
         model = model.merge_and_unload()
         model.save_pretrained(str(merged), safe_serialization=True)
         AutoTokenizer.from_pretrained(args.adapter).save_pretrained(str(merged))
