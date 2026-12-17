@@ -31,12 +31,19 @@ def main():
     out = Path(args.out); out.mkdir(parents=True, exist_ok=True)
     merged = out / "merged-hf"
 
-    # 1) Merge LoRA into the original weights (16-bit) via Unsloth.
+    # 1) Merge LoRA into the original weights (16-bit).
+    # NOTE: loading the adapter folder directly via FastModel fails on
+    # Gemma-4 multimodal (KeyError embed_vision.embedding_projection),
+    # so load the base model first, then attach the adapter with PEFT.
     if not (merged / "config.json").exists():
         from unsloth import FastModel
         model, tokenizer = FastModel.from_pretrained(
-            model_name=args.adapter, max_seq_length=1024, load_in_4bit=False)
-        model.save_pretrained_merged(str(merged), tokenizer, save_method="merged_16bit")
+            model_name=args.base_model, max_seq_length=1024, load_in_4bit=False)
+        from peft import PeftModel
+        model = PeftModel.from_pretrained(model, args.adapter)
+        model = model.merge_and_unload()
+        model.save_pretrained(str(merged), safe_serialization=True)
+        tokenizer.save_pretrained(str(merged))
         print("تم الدمج في:", merged)
 
     # 2) llama.cpp: convert HF -> GGUF (bf16), then quantize.
