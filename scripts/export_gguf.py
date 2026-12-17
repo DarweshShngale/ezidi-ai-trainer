@@ -138,12 +138,27 @@ def main():
                 copied = dst / dest.name
                 # Copy even when the local file pre-existed: a previous run
                 # may have died after quantizing but before copying.
-                if not copied.exists() or copied.stat().st_size != dest.stat().st_size:
-                    shutil.copy2(dest, copied)
-                if copied.stat().st_size != dest.stat().st_size:
-                    raise OSError(f"حجم النسخة لا يطابق الأصل: {copied}")
-                print("نُسخ وتُحقق من الحجم:", copied,
-                      f"({copied.stat().st_size/1e9:.2f} GB)")
+                # If the destination (e.g. Drive) lacks space for this
+                # quant, skip only this copy and keep going so smaller
+                # quants later in the list still get copied.
+                need = dest.stat().st_size
+                if copied.exists() and copied.stat().st_size == need:
+                    print("موجود في الوجهة بحجم صحيح:", copied)
+                elif shutil.disk_usage(dst).free < need:
+                    print(f"تحذير: مساحة الوجهة غير كافية لنسخ {q} "
+                          f"({need/1e9:.2f} GB) — تُرك محلياً وتابَع التصدير")
+                else:
+                    try:
+                        shutil.copy2(dest, copied)
+                    except OSError as e:
+                        print(f"تحذير: فشل نسخ {q} إلى الوجهة ({e}) — "
+                              "تابَع التصدير لبقية النسخ")
+                    else:
+                        if copied.stat().st_size != need:
+                            print(f"تحذير: حجم نسخة {q} لا يطابق الأصل")
+                        else:
+                            print("نُسخ وتُحقق من الحجم:", copied,
+                                  f"({copied.stat().st_size/1e9:.2f} GB)")
         except subprocess.CalledProcessError:
             print(f"تحذير: التكميم {q} غير مدعوم في نسخة llama.cpp هذه — تم تخطيه")
 
