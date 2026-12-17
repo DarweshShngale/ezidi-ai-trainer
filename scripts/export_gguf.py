@@ -127,15 +127,23 @@ def main():
     for q in args.quants.split(","):
         q = q.strip()
         dest = out / f"{NAME}-{q}.gguf"
-        if dest.exists():
-            print("موجود مسبقاً:", dest); continue
         try:
-            run([str(quantize), str(bf16), str(dest), q])
-            print("تم:", dest, f"({dest.stat().st_size/1e9:.2f} GB)")
+            if dest.exists() and dest.stat().st_size > 0:
+                print("موجود مسبقاً:", dest)
+            else:
+                run([str(quantize), str(bf16), str(dest), q])
+                print("تم:", dest, f"({dest.stat().st_size/1e9:.2f} GB)")
             if args.copy_to:
                 dst = Path(args.copy_to); dst.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(dest, dst / dest.name)
-                print("نُسخ فوراً إلى:", dst / dest.name)
+                copied = dst / dest.name
+                # Copy even when the local file pre-existed: a previous run
+                # may have died after quantizing but before copying.
+                if not copied.exists() or copied.stat().st_size != dest.stat().st_size:
+                    shutil.copy2(dest, copied)
+                if copied.stat().st_size != dest.stat().st_size:
+                    raise OSError(f"حجم النسخة لا يطابق الأصل: {copied}")
+                print("نُسخ وتُحقق من الحجم:", copied,
+                      f"({copied.stat().st_size/1e9:.2f} GB)")
         except subprocess.CalledProcessError:
             print(f"تحذير: التكميم {q} غير مدعوم في نسخة llama.cpp هذه — تم تخطيه")
 
