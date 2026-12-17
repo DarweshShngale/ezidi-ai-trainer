@@ -36,14 +36,34 @@ def main():
     # Gemma-4 multimodal (KeyError embed_vision.embedding_projection),
     # so load the base model first, then attach the adapter with PEFT.
     if not (merged / "config.json").exists():
-        from unsloth import FastModel
-        model, tokenizer = FastModel.from_pretrained(
-            model_name=args.base_model, max_seq_length=1024, load_in_4bit=False)
+        # Do NOT import unsloth here: its PEFT patching breaks on Gemma-4's
+        # embed_vision module (KeyError embed_vision.embedding_projection).
+        # Plain transformers + peft merges cleanly.
+        import torch
+        from transformers import AutoTokenizer
+        model = None
+        last_err = None
+        for cls_name in ("AutoModelForImageTextToText",
+                         "AutoModelForVision2Seq",
+                         "AutoModelForCausalLM"):
+            try:
+                import transformers
+                cls = getattr(transformers, cls_name)
+                model = cls.from_pretrained(
+                    args.base_model, torch_dtype=torch.bfloat16,
+                    device_map="auto")
+                print("حُمّل الأساس عبر:", cls_name)
+                break
+            except Exception as e:  # noqa: BLE001
+                last_err = e
+                print(f"فشل {cls_name}: {e}")
+        if model is None:
+            raise RuntimeError(f"تعذّر تحميل النموذج الأساسي: {last_err}")
         from peft import PeftModel
         model = PeftModel.from_pretrained(model, args.adapter)
         model = model.merge_and_unload()
         model.save_pretrained(str(merged), safe_serialization=True)
-        tokenizer.save_pretrained(str(merged))
+        AutoTokenizer.from_pretrained(args.adapter).save_pretrained(str(merged))
         print("تم الدمج في:", merged)
 
     # 2) llama.cpp: convert HF -> GGUF (bf16), then quantize.
