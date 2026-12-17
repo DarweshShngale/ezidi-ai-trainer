@@ -20,6 +20,72 @@ def run(cmd, **kw):
     print("+", " ".join(map(str, cmd)))
     subprocess.run(cmd, check=True, **kw)
 
+def cpu_merge(args, merged):
+    """Merge LoRA shard-by-shard on CPU: never hold full model in RAM."""
+    import json
+    import torch
+    from huggingface_hub import snapshot_download
+    from safetensors import safe_open
+    from safetensors.torch import load_file, save_file
+    base_dir = Path(snapshot_download(args.base_model))
+    adapter = Path(args.adapter)
+    acfg = json.loads((adapter / "adapter_config.json").read_text())
+    scale = acfg["lora_alpha"] / acfg["r"]
+    aw = load_file(str(adapter / "adapter_model.safetensors"))
+    # map base weight name -> (A, B)
+    deltas = {}
+    for k, v in aw.items():
+        if ".lora_A." in k:
+            base_key = k.split(".lora_A.")[0]
+            b_key = k.replace(".lora_A.", ".lora_B.")
+            if b_key in aw and not any(x in base_key for x in ("embed_vision","embed_audio","vision_tower","audio_tower")):
+                deltas[base_key + ".weight"] = (v, aw[b_key])
+    print(f"LoRA targets: {len(deltas)}")
+    merged.mkdir(parents=True, exist_ok=True)
+    index_path = base_dir / "model.safetensors.index.json"
+    if index_path.exists():
+        index = json.loads(index_path.read_text())
+        shards = sorted(set(index["weight_map"].values()))
+    else:
+        shards = ["model.safetensors"]
+    applied = 0
+    for shard in shards:
+        out_tensors = {}
+        with safe_open(str(base_dir / shard), framework="pt") as f:
+            for key in f.keys():
+                t = f.get_tensor(key)
+                # adapter keys may carry base_model.model. prefix variants
+                cand = [key, "base_model.model." + key, "base_model." + key]
+                hit = next((c for c in cand if c in deltas), None)
+                if hit:
+                    A, B = deltas[hit]
+                    delta = (B.float() @ A.float()) * scale
+                    t = (t.float() + delta).to(t.dtype)
+                    applied += 1
+                out_tensors[key] = t.contiguous()
+        save_file(out_tensors, str(merged / shard), metadata={"format": "pt"})
+        print("merged shard", shard)
+        del out_tensors
+    print(f"applied {applied}/{len(deltas)} LoRA deltas")
+    if applied == 0:
+        raise RuntimeError("no LoRA deltas matched base keys; check prefixes")
+    for name in os.listdir(base_dir):
+        if name.endswith(".safetensors") or name in ("model.safetensors.index.json",):
+            if name == "model.safetensors.index.json":
+                shutil.copy2(base_dir / name, merged / name)
+            continue
+        src = base_dir / name
+        if src.is_file():
+            shutil.copy2(src, merged / name)
+    cfg_path = merged / "config.json"
+    mcfg = json.loads(cfg_path.read_text())
+    mcfg.pop("quantization_config", None)
+    cfg_path.write_text(json.dumps(mcfg, indent=2))
+    from transformers import AutoTokenizer
+    AutoTokenizer.from_pretrained(args.adapter).save_pretrained(str(merged))
+    print("CPU merge done:", merged)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--adapter", required=True)
@@ -28,6 +94,7 @@ def main():
     ap.add_argument("--llama-cpp", default=os.environ.get("LLAMA_CPP_DIR", "llama.cpp"))
     ap.add_argument("--quants", default=",".join(QUANTS))
     ap.add_argument("--copy-to", default=None, help="copy each quantized GGUF here immediately (e.g. Drive folder)")
+    ap.add_argument("--cpu-merge", action="store_true", help="shard-by-shard CPU merge (low RAM, no GPU)")
     args = ap.parse_args()
     out = Path(args.out); out.mkdir(parents=True, exist_ok=True)
     merged = out / "merged-hf"
@@ -36,6 +103,8 @@ def main():
     # NOTE: loading the adapter folder directly via FastModel fails on
     # Gemma-4 multimodal (KeyError embed_vision.embedding_projection),
     # so load the base model first, then attach the adapter with PEFT.
+    if args.cpu_merge and not (merged / "config.json").exists():
+        cpu_merge(args, merged)
     if not (merged / "config.json").exists():
         # Do NOT import unsloth here: its PEFT patching breaks on Gemma-4's
         # embed_vision module (KeyError embed_vision.embedding_projection).
