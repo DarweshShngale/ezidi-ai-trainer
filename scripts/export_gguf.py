@@ -27,6 +27,7 @@ def main():
     ap.add_argument("--out", default=f"{NAME}-GGUF")
     ap.add_argument("--llama-cpp", default=os.environ.get("LLAMA_CPP_DIR", "llama.cpp"))
     ap.add_argument("--quants", default=",".join(QUANTS))
+    ap.add_argument("--copy-to", default=None, help="copy each quantized GGUF here immediately (e.g. Drive folder)")
     args = ap.parse_args()
     out = Path(args.out); out.mkdir(parents=True, exist_ok=True)
     merged = out / "merged-hf"
@@ -91,7 +92,18 @@ def main():
         from peft import PeftModel
         model = PeftModel.from_pretrained(model, str(clean))
         model = model.merge_and_unload()
+        # Base was loaded 4-bit; llama.cpp cannot convert bnb weights
+        # (NotImplementedError: Quant method not yet supported).
+        # Dequantize to BF16 before saving.
+        if hasattr(model, "dequantize"):
+            print("فكّ ضغط النموذج المدمج إلى BF16…")
+            model = model.dequantize()
+        model = model.to(torch.bfloat16)
         model.save_pretrained(str(merged), safe_serialization=True)
+        cfg_path = merged / "config.json"
+        mcfg = json.loads(cfg_path.read_text())
+        mcfg.pop("quantization_config", None)
+        cfg_path.write_text(json.dumps(mcfg, indent=2))
         AutoTokenizer.from_pretrained(args.adapter).save_pretrained(str(merged))
         print("تم الدمج في:", merged)
 
@@ -120,6 +132,10 @@ def main():
         try:
             run([str(quantize), str(bf16), str(dest), q])
             print("تم:", dest, f"({dest.stat().st_size/1e9:.2f} GB)")
+            if args.copy_to:
+                dst = Path(args.copy_to); dst.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(dest, dst / dest.name)
+                print("نُسخ فوراً إلى:", dst / dest.name)
         except subprocess.CalledProcessError:
             print(f"تحذير: التكميم {q} غير مدعوم في نسخة llama.cpp هذه — تم تخطيه")
 
